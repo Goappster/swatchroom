@@ -7,12 +7,48 @@ workflows:
     environment:
       flutter: stable
       xcode: latest
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.swatchroom.app
+      groups:
+        - swatchroom_signing
+      vars:
+        BUNDLE_ID: com.swatchroom.app
     scripts:
       - name: Install Flutter dependencies
         script: flutter pub get
+      - name: Initialize signing keychain
+        script: |
+          set +x
+          set -eu
+          git rev-parse HEAD
+          : "${CERTIFICATE_PRIVATE_KEY:?Missing signing key in swatchroom_signing}"
+          printf '%s\n' "$CERTIFICATE_PRIVATE_KEY" | openssl rsa -check -noout -passin pass: >/dev/null 2>&1 || {
+            echo "Signing key is present but failed RSA validation." >&2
+            exit 1
+          }
+          echo "Signing key present and readable."
+          keychain initialize
+      - name: Fetch or create App Store signing files
+        script: |
+          set +x
+          echo "Starting fetch-signing-files (IOS_APP_STORE, create enabled)."
+          if output=$(app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create 2>&1); then
+            echo "Signing files retrieved or created."
+          else
+            status=$?
+            # Only emit known error categories, never the raw CLI response.
+            case "$output" in
+              *UNAUTHORIZED*|*Unauthorized*|*"HTTP 401"*) reason="Authentication failed" ;;
+              *FORBIDDEN*|*Forbidden*|*"HTTP 403"*) reason="Access forbidden" ;;
+              *"maximum number"*|*"certificate limit"*) reason="Certificate limit reported" ;;
+              *"No matching profiles"*) reason="No matching profiles" ;;
+              *"No matching certificates"*) reason="No matching certificates" ;;
+              *) reason="Unclassified error (raw response withheld)" ;;
+            esac
+            echo "fetch-signing-files failed (exit $status): $reason" >&2
+            exit "$status"
+          fi
+          unset output
+      - name: Import distribution certificate
+        script: keychain add-certificates
       - name: Apply signing profiles
         script: xcode-project use-profiles
       - name: Build release IPA
