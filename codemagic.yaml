@@ -1,0 +1,22 @@
+workflows:
+  ios-release:
+    name: Swatchroom iOS Release
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Swatchroom
+    environment:
+      flutter: stable
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.swatchroom.app
+    scripts:
+      - name: Install Flutter dependencies
+        script: flutter pub get
+      - name: Apply signing profiles
+        script: xcode-project use-profiles
+      - name: Build release IPA
+        script: |
+          flutter build ipa --release --export-options-plist="$HOME/export_options.plist"
+    artifacts:
+      - build/ios/ipa/*.ipa
